@@ -39,6 +39,9 @@ export default function Home() {
   const [messages, setMessages] = useState(starterMessages);
   const [question, setQuestion] = useState("");
   const [accessCode, setAccessCode] = useState("");
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -60,8 +63,10 @@ export default function Home() {
   }, [courses, loaded]);
 
   useEffect(() => {
-    const savedCode = sessionStorage.getItem("academic-agent-tutor-code");
-    if (savedCode) setAccessCode(savedCode);
+    fetch("/api/tutor", { method: "GET", credentials: "same-origin" })
+      .then((response) => setAuthenticated(response.ok))
+      .catch(() => setAuthenticated(false))
+      .finally(() => setAuthChecked(true));
   }, []);
 
   const completed = useMemo(() => courses.filter((course) => course.status === "Completado").length, [courses]);
@@ -103,12 +108,36 @@ export default function Home() {
     URL.revokeObjectURL(url);
   }
 
+  async function loginTutor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accessCode.trim() || loginBusy) return;
+    setLoginBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/tutor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ accessCode })
+      });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "No fue posible iniciar la sesión.");
+      setAuthenticated(true);
+      setAccessCode("");
+      setNotice("Este navegador quedó autorizado durante 30 días.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "No fue posible iniciar la sesión.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
   async function askTutor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const prompt = question.trim();
     if (!prompt || busy) return;
-    if (!accessCode.trim()) {
-      setNotice("Introduce el código temporal de acceso que configuraste en Vercel.");
+    if (!authenticated) {
+      setNotice("Autoriza este navegador para utilizar el tutor.");
       return;
     }
     setMessages((current) => [...current, { role: "user", text: prompt }]);
@@ -118,7 +147,8 @@ export default function Home() {
     try {
       const response = await fetch("/api/tutor", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessCode}` },
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({ message: prompt })
       });
       const data = await response.json() as { answer?: string; error?: string };
@@ -230,18 +260,20 @@ export default function Home() {
             ))}
             {busy && <div className="typing">Gemini está preparando una respuesta…</div>}
           </div>
-          <form className="chat-form" onSubmit={askTutor}>
-            <label className="access-label">Código temporal de acceso
-              <input type="password" value={accessCode} onChange={(event) => {
-                const value = event.target.value;
-                setAccessCode(value);
-                if (value) sessionStorage.setItem("academic-agent-tutor-code", value);
-                else sessionStorage.removeItem("academic-agent-tutor-code");
-              }} placeholder="Código configurado en Vercel" autoComplete="current-password" />
-            </label>
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="¿Qué quieres aprender hoy?" rows={3} maxLength={6000} />
-            <button type="submit" disabled={busy || !question.trim()}>{busy ? "Consultando…" : "Enviar pregunta ↑"}</button>
-          </form>
+          {!authChecked ? <p className="typing">Comprobando tu sesión privada…</p> : !authenticated ? (
+            <form className="chat-form" onSubmit={loginTutor}>
+              <label className="access-label">Autoriza este navegador una sola vez
+                <input type="password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} placeholder="Código privado configurado en Vercel" autoComplete="current-password" required />
+              </label>
+              <button type="submit" disabled={loginBusy || !accessCode.trim()}>{loginBusy ? "Autorizando…" : "Recordar este navegador"}</button>
+              <p className="privacy-note">La autorización dura 30 días en este navegador. No compartas este equipo ni tu sesión.</p>
+            </form>
+          ) : (
+            <form className="chat-form" onSubmit={askTutor}>
+              <textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="¿Qué quieres aprender hoy?" rows={3} maxLength={6000} />
+              <button type="submit" disabled={busy || !question.trim()}>{busy ? "Consultando…" : "Enviar pregunta ↑"}</button>
+            </form>
+          )}
           <p className="privacy-note">No escribas contraseñas, claves API ni información personal sensible en el chat.</p>
         </aside>
       </section>
