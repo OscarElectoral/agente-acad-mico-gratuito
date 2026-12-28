@@ -38,6 +38,7 @@ export default function Home() {
   const [newUrl, setNewUrl] = useState("");
   const [messages, setMessages] = useState(starterMessages);
   const [question, setQuestion] = useState("");
+  const [accessCode, setAccessCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -57,6 +58,11 @@ export default function Home() {
       localStorage.setItem("academic-agent-courses-v1", JSON.stringify(courses));
     }
   }, [courses, loaded]);
+
+  useEffect(() => {
+    const savedCode = sessionStorage.getItem("academic-agent-tutor-code");
+    if (savedCode) setAccessCode(savedCode);
+  }, []);
 
   const completed = useMemo(() => courses.filter((course) => course.status === "Completado").length, [courses]);
   const active = useMemo(() => courses.filter((course) => course.status === "En progreso").length, [courses]);
@@ -101,6 +107,10 @@ export default function Home() {
     event.preventDefault();
     const prompt = question.trim();
     if (!prompt || busy) return;
+    if (!accessCode.trim()) {
+      setNotice("Introduce el código temporal de acceso que configuraste en Vercel.");
+      return;
+    }
     setMessages((current) => [...current, { role: "user", text: prompt }]);
     setQuestion("");
     setBusy(true);
@@ -108,7 +118,7 @@ export default function Home() {
     try {
       const response = await fetch("/api/tutor", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessCode}` },
         body: JSON.stringify({ message: prompt })
       });
       const data = await response.json() as { answer?: string; error?: string };
@@ -221,6 +231,14 @@ export default function Home() {
             {busy && <div className="typing">Gemini está preparando una respuesta…</div>}
           </div>
           <form className="chat-form" onSubmit={askTutor}>
+            <label className="access-label">Código temporal de acceso
+              <input type="password" value={accessCode} onChange={(event) => {
+                const value = event.target.value;
+                setAccessCode(value);
+                if (value) sessionStorage.setItem("academic-agent-tutor-code", value);
+                else sessionStorage.removeItem("academic-agent-tutor-code");
+              }} placeholder="Código configurado en Vercel" autoComplete="current-password" />
+            </label>
             <textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="¿Qué quieres aprender hoy?" rows={3} maxLength={6000} />
             <button type="submit" disabled={busy || !question.trim()}>{busy ? "Consultando…" : "Enviar pregunta ↑"}</button>
           </form>
