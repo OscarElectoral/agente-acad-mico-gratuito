@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -13,6 +14,17 @@ const SYSTEM_GUIDANCE = [
 ].join(" ");
 
 export async function POST(request: NextRequest) {
+  const accessCode = process.env.TUTOR_ACCESS_CODE;
+  const providedCode = request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "") || "";
+  if (!accessCode) {
+    return NextResponse.json({ error: "El tutor está protegido y aún falta configurar TUTOR_ACCESS_CODE en Vercel." }, { status: 503 });
+  }
+  const expected = Buffer.from(accessCode);
+  const provided = Buffer.from(providedCode);
+  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+    return NextResponse.json({ error: "Código de acceso incorrecto. Verifica el código temporal configurado para el tutor." }, { status: 401 });
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
