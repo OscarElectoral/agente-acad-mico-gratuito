@@ -56,6 +56,10 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify({
         model,
         input: `${SYSTEM_GUIDANCE}\n\nPregunta del estudiante: ${message}`,
+        generation_config: {
+          thinking_level: "low",
+          max_output_tokens: 512
+        },
         store: false
       }),
       signal: AbortSignal.timeout(45000)
@@ -91,9 +95,12 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ answer });
   } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
     console.error("Tutor request failed", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json(
-      { error: "No fue posible conectar con Gemini. Inténtalo de nuevo más tarde." },
+      { error: timedOut
+        ? "Gemini tardó demasiado en responder. Se redujo el nivel de razonamiento; vuelve a intentarlo con una pregunta breve."
+        : "No fue posible conectar con Gemini. Inténtalo de nuevo más tarde." },
       { status: 504 }
     );
   }
