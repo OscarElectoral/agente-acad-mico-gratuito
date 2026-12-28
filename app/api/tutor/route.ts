@@ -15,7 +15,7 @@ const SYSTEM_GUIDANCE = [
 
 export async function POST(request: NextRequest) {
   const accessCode = process.env.TUTOR_ACCESS_CODE;
-  const providedCode = request.headers.get("authorization")?.replace(/^Bearer\\s+/i, "") || "";
+  const providedCode = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
   if (!accessCode) {
     return NextResponse.json({ error: "El tutor está protegido y aún falta configurar TUTOR_ACCESS_CODE en Vercel." }, { status: 503 });
   }
