@@ -21,8 +21,9 @@ El secreto guardado en GitHub Actions NO se copia automáticamente a Vercel. La 
 2. Ve a Settings > Environment Variables.
 3. Crea `GEMINI_API_KEY` y pega directamente la clave nueva y rotada de Google AI Studio. No la pegues en GitHub como archivo, en el navegador ni en el chat.
 4. Crea `GEMINI_MODEL` con valor `gemini-4-hydrogen`.
-5. Selecciona Production, Preview y Development según dónde quieras habilitar el tutor.
-6. Guarda y vuelve a desplegar el proyecto para que las variables se apliquen.
+5. Crea `TUTOR_ACCESS_CODE` con una frase de acceso larga y única (mínimo 24 caracteres). No la compartas ni la guardes en el repositorio. El tutor exigirá este código temporal mientras todavía no esté implementado el inicio de sesión individual.
+6. Selecciona Production, Preview y Development según dónde quieras habilitar el tutor.
+7. Guarda y vuelve a desplegar el proyecto para que las variables se apliquen.
 
 Si el plan gratuito no permite continuar sin pago, no introduzcas una tarjeta: detén la publicación y consulta antes de cambiar de servicio.
 
@@ -36,7 +37,7 @@ Después del despliegue:
 ## 4. Límites conocidos de esta primera versión
 - El catálogo y su progreso se guardan en el almacenamiento local del navegador.
 - Los datos no se sincronizan entre computador y celular.
-- El inicio de sesión con Google/correo y la base de datos todavía no están implementados.
+- El inicio de sesión individual con Google/correo y la base de datos todavía no están implementados. El código temporal compartido es solo una protección provisional, no sustituye cuentas de usuario.
 - El tutor usa la API de Gemini desde el servidor; la clave no se envía al navegador.
 - El tutor no navega ni completa plataformas de cursos automáticamente.
 - No se ha validado todavía la expedición ni verificación de certificados del curso de Google Skills.
