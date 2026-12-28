@@ -1,7 +1,10 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
+
+const COOKIE_NAME = "academic_tutor_session";
+const SESSION_SECONDS = 60 * 60 * 24 * 30;
 
 const SYSTEM_GUIDANCE = [
   "Eres el Tutor Académico, un asistente educativo en español.",
@@ -13,16 +16,65 @@ const SYSTEM_GUIDANCE = [
   "Si una pregunta depende de información actual de una plataforma, advierte que debe verificarse en la fuente oficial."
 ].join(" ");
 
+function safeEqual(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function makeSession(accessCode: string) {
+  const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  const signature = createHmac("sha256", accessCode).update(String(expires)).digest("hex");
+  return String(expires) + "." + signature;
+}
+
+function validSession(request: NextRequest, accessCode: string) {
+  const token = request.cookies.get(COOKIE_NAME)?.value || "";
+  const [expiresText, signature] = token.split(".");
+  const expires = Number(expiresText);
+  if (!Number.isSafeInteger(expires) || expires <= Math.floor(Date.now() / 1000) || !signature) return false;
+  const expected = createHmac("sha256", accessCode).update(String(expires)).digest("hex");
+  return safeEqual(expected, signature);
+}
+
+export async function GET(request: NextRequest) {
+  const accessCode = process.env.TUTOR_ACCESS_CODE;
+  if (!accessCode) return NextResponse.json({ error: "Falta configurar TUTOR_ACCESS_CODE en Vercel." }, { status: 503 });
+  if (!validSession(request, accessCode)) return NextResponse.json({ authenticated: false }, { status: 401 });
+  return NextResponse.json({ authenticated: true });
+}
+
 export async function POST(request: NextRequest) {
   const accessCode = process.env.TUTOR_ACCESS_CODE;
-  const providedCode = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") || "";
   if (!accessCode) {
     return NextResponse.json({ error: "El tutor está protegido y aún falta configurar TUTOR_ACCESS_CODE en Vercel." }, { status: 503 });
   }
-  const expected = Buffer.from(accessCode);
-  const provided = Buffer.from(providedCode);
-  if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
-    return NextResponse.json({ error: "Código de acceso incorrecto. Verifica el código temporal configurado para el tutor." }, { status: 401 });
+
+  let body: { message?: unknown; accessCode?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "La solicitud no contiene JSON válido." }, { status: 400 });
+  }
+
+  // One-time browser login. The access code is never stored in browser storage.
+  if (typeof body.accessCode === "string") {
+    if (!safeEqual(accessCode, body.accessCode)) {
+      return NextResponse.json({ error: "Código de acceso incorrecto. Revisa TUTOR_ACCESS_CODE en Vercel." }, { status: 401 });
+    }
+    const response = NextResponse.json({ authenticated: true });
+    response.cookies.set(COOKIE_NAME, makeSession(accessCode), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "strict",
+      path: "/api/tutor",
+      maxAge: SESSION_SECONDS
+    });
+    return response;
+  }
+
+  if (!validSession(request, accessCode)) {
+    return NextResponse.json({ error: "Tu sesión ha vencido. Vuelve a ingresar tu código de acceso." }, { status: 401 });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
@@ -31,13 +83,6 @@ export async function POST(request: NextRequest) {
       { error: "El tutor todavía no está conectado. Falta configurar GEMINI_API_KEY en las variables de entorno de Vercel." },
       { status: 503 }
     );
-  }
-
-  let body: { message?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "La solicitud no contiene JSON válido." }, { status: 400 });
   }
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
@@ -55,7 +100,7 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({
         model,
-        input: `${SYSTEM_GUIDANCE}\n\nPregunta del estudiante: ${message}`,
+        input: SYSTEM_GUIDANCE + "\n\nPregunta del estudiante: " + message,
         generation_config: {
           thinking_level: "low",
           max_output_tokens: 512
@@ -68,7 +113,6 @@ export async function POST(request: NextRequest) {
     const payload = await upstream.json() as {
       output_text?: string;
       steps?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
-      error?: { message?: string };
     };
 
     if (!upstream.ok) {
@@ -99,7 +143,7 @@ export async function POST(request: NextRequest) {
     console.error("Tutor request failed", error instanceof Error ? error.message : "unknown error");
     return NextResponse.json(
       { error: timedOut
-        ? "Gemini tardó demasiado en responder. Se redujo el nivel de razonamiento; vuelve a intentarlo con una pregunta breve."
+        ? "Gemini tardó demasiado en responder. Vuelve a intentarlo con una pregunta breve."
         : "No fue posible conectar con Gemini. Inténtalo de nuevo más tarde." },
       { status: 504 }
     );
