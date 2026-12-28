@@ -41,6 +41,45 @@ export async function GET(request: NextRequest) {
   const accessCode = process.env.TUTOR_ACCESS_CODE;
   if (!accessCode) return NextResponse.json({ error: "Falta configurar TUTOR_ACCESS_CODE en Vercel." }, { status: 503 });
   if (!validSession(request, accessCode)) return NextResponse.json({ authenticated: false }, { status: 401 });
+
+  if (request.nextUrl.searchParams.get("diagnostic") === "1") {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return NextResponse.json({ authenticated: true, apiKeyConfigured: false, error: "GEMINI_API_KEY no está configurada." }, { status: 503 });
+    const model = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+    const startedAt = Date.now();
+    try {
+      const check = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model), {
+        method: "GET",
+        headers: { "x-goog-api-key": apiKey },
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store"
+      });
+      const data = await check.json() as { name?: string; supportedGenerationMethods?: string[]; error?: { message?: string; status?: string } };
+      console.info("Gemini diagnostic", { model, status: check.status, durationMs: Date.now() - startedAt });
+      return NextResponse.json({
+        authenticated: true,
+        apiKeyConfigured: true,
+        model,
+        googleStatus: check.status,
+        modelName: data.name || null,
+        supportsInteractions: data.supportedGenerationMethods?.includes("interactions") ?? null,
+        supportsGenerateContent: data.supportedGenerationMethods?.includes("generateContent") ?? null,
+        googleError: data.error?.status || data.error?.message || null,
+        durationMs: Date.now() - startedAt
+      }, { status: check.ok ? 200 : 502 });
+    } catch (error) {
+      console.error("Gemini diagnostic failed", { model, durationMs: Date.now() - startedAt, errorName: error instanceof Error ? error.name : "unknown" });
+      return NextResponse.json({
+        authenticated: true,
+        apiKeyConfigured: true,
+        model,
+        diagnosticFailed: true,
+        error: error instanceof Error && error.name === "TimeoutError" ? "Google no respondió al diagnóstico en 10 segundos." : "No fue posible conectar con el endpoint de modelos de Google.",
+        durationMs: Date.now() - startedAt
+      }, { status: 504 });
+    }
+  }
+
   return NextResponse.json({ authenticated: true });
 }
 
@@ -91,6 +130,9 @@ export async function POST(request: NextRequest) {
 
   const model = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 
+  const startedAt = Date.now();
+  console.info("Gemini tutor request started", { model, messageChars: message.length });
+
   try {
     const upstream = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
@@ -110,6 +152,7 @@ export async function POST(request: NextRequest) {
       signal: AbortSignal.timeout(45000)
     });
 
+    console.info("Gemini tutor response received", { model, status: upstream.status, durationMs: Date.now() - startedAt });
     const payload = await upstream.json() as {
       output_text?: string;
       steps?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
@@ -140,7 +183,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ answer });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    console.error("Tutor request failed", error instanceof Error ? error.message : "unknown error");
+    console.error("Tutor request failed", { model, durationMs: Date.now() - startedAt, errorName: error instanceof Error ? error.name : "unknown", errorMessage: error instanceof Error ? error.message : "unknown" });
     return NextResponse.json(
       { error: timedOut
         ? "Gemini tardó demasiado en responder. Vuelve a intentarlo con una pregunta breve."
